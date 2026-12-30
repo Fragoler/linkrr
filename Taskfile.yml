@@ -1,0 +1,55 @@
+version: '3'
+
+vars:
+  VERSION:
+    sh: git describe --tags --always 2>/dev/null || echo "dev"
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds:
+      - task --list
+    silent: true
+
+  build:
+    desc: Build the linkrr binary into bin/
+    cmds:
+      - go build -trimpath -ldflags "-s -w -X main.version={{.VERSION}}" -o bin/linkrr{{exeExt}} ./cmd/linkrr
+    sources:
+      - ./**/*.go
+      - go.mod
+      - go.sum
+    generates:
+      - bin/linkrr{{exeExt}}
+
+  run:
+    desc: Run the TUI locally
+    deps: [build]
+    cmds:
+      - ./bin/linkrr{{exeExt}}
+
+  test:
+    desc: Run go vet and all unit tests
+    cmds:
+      - go vet ./...
+      - go test -race ./...
+
+  fmt:
+    desc: Format all Go files
+    cmds:
+      - gofmt -w .
+
+  lint:
+    desc: Run golangci-lint (requires golangci-lint installed)
+    cmds:
+      - golangci-lint run
+
+  tidy:
+    desc: Sync go.mod and go.sum
+    cmds:
+      - go mod tidy
+
+  snapshot:
+    desc: Build a full release snapshot with goreleaser (no publishing)
+    cmds:
+      - goreleaser release --snapshot --clean

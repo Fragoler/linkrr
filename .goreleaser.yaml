@@ -1,0 +1,63 @@
+version: 2
+
+project_name: linkrr
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: linkrr
+    main: ./cmd/linkrr
+    binary: linkrr
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - id: default
+    formats: [tar.gz]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{- if eq .Os "darwin" }}macOS{{ else }}{{ .Os }}{{ end }}_{{ .Arch }}
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+nfpms:
+  - id: packages
+    package_name: linkrr
+    # Conventional deb file name (linkrr_1.2.3_amd64.deb); the apt
+    # repository on gh-pages indexes every version in the pool.
+    file_name_template: "{{ .ConventionalFileName }}"
+    vendor: linkrr
+    homepage: https://github.com/fragoler/linkrr
+    maintainer: linkrr maintainers
+    description: >-
+      Fullscreen TUI manager that hardlinks qBittorrent downloads into
+      Jellyfin-friendly library folders.
+    license: MIT
+    formats:
+      - deb
+    section: utils
+    priority: optional
+
+release:
+  draft: false
+
+changelog:
+  use: git
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+      - Merge branch
