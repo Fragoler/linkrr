@@ -1,0 +1,7 @@
+bin/
+dist/
+.task/
+*.test
+coverage.out
+
+.idea
