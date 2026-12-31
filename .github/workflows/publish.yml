@@ -62,17 +62,16 @@ jobs:
           mkdir apt-repo
           cd apt-repo
 
-          # Reuse the existing repository branch so old versions stay
-          # fetchable; fall back to a fresh tree on the first release.
-          if git clone --depth 1 --branch gh-pages \
-              "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
-              . 2>/dev/null; then
+          REPO_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          if git clone --depth 1 --branch gh-pages "$REPO_URL" . 2>/dev/null; then
             echo "updating existing gh-pages repository"
           else
             echo "creating fresh gh-pages repository"
             git init -b gh-pages
             git remote add origin "$REPO_URL"
           fi
+          
           git config user.name "linkrr-release-bot"
           git config user.email "actions@github.com"
 
