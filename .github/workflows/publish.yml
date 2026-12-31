@@ -71,6 +71,7 @@ jobs:
           else
             echo "creating fresh gh-pages repository"
             git init -b gh-pages
+            git remote add origin "$REPO_URL"
           fi
           git config user.name "linkrr-release-bot"
           git config user.email "actions@github.com"
