@@ -10,6 +10,7 @@ import (
 
 	"github.com/fragoler/linkrr/internal/domain"
 	"github.com/fragoler/linkrr/internal/naming"
+	"github.com/fragoler/linkrr/internal/parser"
 )
 
 // --- test fakes -----------------------------------------------------------
@@ -36,9 +37,11 @@ func newTestService(t *testing.T, items []domain.ScannedItem) (*Service, *fakeLi
 	root := t.TempDir()
 	source := filepath.Join(root, "qbit")
 	target := filepath.Join(root, "jellyfin")
+	p := parser.New()
 	svc := NewService(
 		fakeScanner{items},
 		naming.NewJellyfin(),
+		p,
 		&fakeMappings{items: []domain.CategoryMapping{{
 			Category: "movies", Source: source, Target: target, Kind: domain.KindMovie,
 		}}},
@@ -182,6 +185,7 @@ func TestPendingRecognizesExistingHardlinksOnDisk(t *testing.T) {
 	svc := NewService(
 		fakeScanner{items: []domain.ScannedItem{item}},
 		naming.NewJellyfin(),
+		parser.New(),
 		&fakeMappings{items: []domain.CategoryMapping{
 			{Category: "movies", Source: source, Target: target, Kind: domain.KindMovie},
 		}},
@@ -234,6 +238,7 @@ func TestPendingIgnoresNonLinkedLookalikes(t *testing.T) {
 	svc := NewService(
 		fakeScanner{items: []domain.ScannedItem{item}},
 		naming.NewJellyfin(),
+		parser.New(),
 		&fakeMappings{items: []domain.CategoryMapping{
 			{Category: "movies", Source: source, Target: target, Kind: domain.KindMovie},
 		}},
@@ -246,6 +251,123 @@ func TestPendingIgnoresNonLinkedLookalikes(t *testing.T) {
 	}
 	if len(pending) != 1 {
 		t.Fatalf("pending = %d, want 1 (same name, different inode)", len(pending))
+	}
+}
+
+// Records() must surface manually created hardlinks as editable records.
+func TestRecordsDiscoversDiskMovieLink(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "qbit")
+	target := filepath.Join(root, "jellyfin")
+	item := movieItem(filepath.Join(source, "Dune.2021"))
+	item.Category = "movies"
+	writeFile(t, item.Files[0].File, "video")
+
+	dst := filepath.Join(target, "Dune (2021)", "Dune (2021) [1080p].mkv")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(item.Files[0].File, dst); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewService(
+		fakeScanner{items: []domain.ScannedItem{item}},
+		naming.NewJellyfin(),
+		parser.New(),
+		&fakeMappings{items: []domain.CategoryMapping{
+			{Category: "movies", Source: source, Target: target, Kind: domain.KindMovie},
+		}},
+		&fakeLinks{},
+		NewLinker(),
+	)
+
+	records, err := svc.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("records = %d, want 1: %+v", len(records), records)
+	}
+	rec := records[0]
+	if rec.TargetDir != filepath.Join(target, "Dune (2021)") {
+		t.Errorf("target dir = %q", rec.TargetDir)
+	}
+	if rec.Kind != domain.KindMovie || rec.Meta.Title != "Dune" ||
+		rec.Meta.Year != 2021 || rec.Meta.Quality != "1080p" {
+		t.Errorf("meta wrong: %+v", rec.Meta)
+	}
+	if rec.Files[item.Files[0].File] != dst {
+		t.Errorf("files wrong: %+v", rec.Files)
+	}
+	if rec.ID != domain.NewID(item.Key()) {
+		t.Errorf("id %q does not match the item key id %q", rec.ID, domain.NewID(item.Key()))
+	}
+}
+
+// Series links grouped under their show folder keep episode coordinates,
+// and linking the same item later must not duplicate the record.
+func TestRecordsDiscoversDiskSeriesLinks(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "qbit")
+	target := filepath.Join(root, "jellyfin")
+	item := seriesItem(filepath.Join(source, "Show.S01"))
+	item.Category = "tv"
+	for _, f := range item.Files {
+		writeFile(t, f.File, "video")
+	}
+
+	seasonDir := filepath.Join(target, "Show (2022)", "Season 01")
+	if err := os.MkdirAll(seasonDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dst1 := filepath.Join(seasonDir, "Show (2022) - S01E01 [720p].mkv")
+	dst2 := filepath.Join(seasonDir, "Show (2022) - S01E02 [720p].mkv")
+	if err := os.Link(item.Files[0].File, dst1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(item.Files[1].File, dst2); err != nil {
+		t.Fatal(err)
+	}
+
+	m := domain.CategoryMapping{Category: "tv", Source: source, Target: target, Kind: domain.KindSeries}
+	svc := NewService(
+		fakeScanner{items: []domain.ScannedItem{item}},
+		naming.NewJellyfin(),
+		parser.New(),
+		&fakeMappings{items: []domain.CategoryMapping{m}},
+		&fakeLinks{},
+		NewLinker(),
+	)
+
+	records, err := svc.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("records = %d, want 1: %+v", len(records), records)
+	}
+	rec := records[0]
+	if rec.Kind != domain.KindSeries || rec.Meta.Title != "Show" || rec.Meta.Season != 1 {
+		t.Errorf("meta wrong: %+v", rec.Meta)
+	}
+	if rec.TargetDir != filepath.Join(target, "Show (2022)") {
+		t.Errorf("target dir = %q", rec.TargetDir)
+	}
+	if len(rec.Episodes) != 2 || rec.Episodes[0].Episode != 1 || rec.Episodes[1].Episode != 2 {
+		t.Errorf("episodes wrong: %+v", rec.Episodes)
+	}
+
+	// Linking through the service adopts the same ID: no duplicates.
+	if _, err := svc.Link(item, m, item.Meta); err != nil {
+		t.Fatal(err)
+	}
+	records, err = svc.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("records after link = %d, want 1 (merged by ID)", len(records))
 	}
 }
 

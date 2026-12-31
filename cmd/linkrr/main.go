@@ -58,9 +58,11 @@ func run(configDir string) error {
 	var _ library.MappingRepo = st
 	var _ library.LinkRepo = st
 
+	releaseParser := parser.New()
 	svc := library.NewService(
-		scanner.New(parser.New()),
+		scanner.New(releaseParser),
 		naming.NewJellyfin(),
+		releaseParser,
 		st, // mappings
 		st, // link records
 		library.NewLinker(),

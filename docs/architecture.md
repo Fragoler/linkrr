@@ -64,6 +64,14 @@ which is the only place where concrete implementations are chosen.
 5. **Maintain** — `Service.UpdateRecord` renames links in place
    (`moveLinked`) and prunes the emptied folders; `Service.DeleteRecord`
    removes links and prunes folders, leaving sources untouched.
+6. **Discovery** — `Service.Records` merges stored `LinkRecord`s with
+   records reconstructed from the disk: every library file sharing an
+   inode with a scanned download becomes a record grouped by its
+   top-level library folder (title/year/quality parsed from the folder
+   and file names, episode coordinates from both). Manually created
+   links therefore show up on the Existing screen; editing one adopts it
+   into the store, and IDs match, so linking the same item later never
+   duplicates it.
 
 ## State
 

@@ -58,6 +58,12 @@ Same master–detail layout: linked records on the left, full metadata and
 link info (target/source dirs, creation time, hardlink count) plus the
 renamed-destination preview on the right.
 
+Hardlinks that were created manually (outside linkrr) are discovered on
+disk and listed here automatically — grouped per library folder, with
+title/year/quality parsed from the names. Editing such a record adopts
+it into linkrr's state; the Add screen hides items whose files are
+already linked on disk.
+
 | Key      | Action                                              |
 | -------- | --------------------------------------------------- |
 | `enter`  | move focus into the right card and edit metadata    |

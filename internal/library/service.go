@@ -13,6 +13,7 @@ import (
 
 	"github.com/fragoler/linkrr/internal/domain"
 	"github.com/fragoler/linkrr/internal/naming"
+	"github.com/fragoler/linkrr/internal/parser"
 	"github.com/fragoler/linkrr/internal/scanner"
 )
 
@@ -35,6 +36,7 @@ type LinkRepo interface {
 type Service struct {
 	scanner  scanner.Scanner
 	namer    naming.Namer
+	parser   parser.Parser
 	mappings MappingRepo
 	links    LinkRepo
 	linker   Linker
@@ -42,10 +44,11 @@ type Service struct {
 }
 
 // NewService wires the service together.
-func NewService(s scanner.Scanner, n naming.Namer, mappings MappingRepo, links LinkRepo, l Linker) *Service {
+func NewService(s scanner.Scanner, n naming.Namer, p parser.Parser, mappings MappingRepo, links LinkRepo, l Linker) *Service {
 	return &Service{
 		scanner:  s,
 		namer:    n,
+		parser:   p,
 		mappings: mappings,
 		links:    links,
 		linker:   l,
@@ -137,19 +140,42 @@ func (s *Service) onDiskLinked(item domain.ScannedItem, target string, cache map
 	return true
 }
 
-// Records returns all link records ordered by title.
+// Records returns all link records ordered by title: the stored ones
+// plus records reconstructed from hardlinks found on disk (links created
+// manually or by older runs). Stored records win on ID collisions;
+// editing a disk-discovered record adopts it into the store.
 func (s *Service) Records() ([]domain.LinkRecord, error) {
-	links, err := s.links.LoadLinks()
+	stored, err := s.links.LoadLinks()
 	if err != nil {
 		return nil, err
 	}
-	sort.Slice(links, func(a, b int) bool {
-		if links[a].Meta.Title != links[b].Meta.Title {
-			return links[a].Meta.Title < links[b].Meta.Title
+	mappings, err := s.mappings.LoadMappings()
+	if err != nil {
+		return nil, err
+	}
+	items, _ := s.scanner.Scan(context.Background(), mappings)
+
+	merged := make([]domain.LinkRecord, 0, len(stored))
+	seen := make(map[string]bool, len(stored))
+	for _, r := range stored {
+		if !seen[r.ID] {
+			merged = append(merged, r)
+			seen[r.ID] = true
 		}
-		return links[a].TargetDir < links[b].TargetDir
+	}
+	for _, r := range s.discoverRecords(items, mappings) {
+		if !seen[r.ID] {
+			merged = append(merged, r)
+			seen[r.ID] = true
+		}
+	}
+	sort.Slice(merged, func(a, b int) bool {
+		if merged[a].Meta.Title != merged[b].Meta.Title {
+			return merged[a].Meta.Title < merged[b].Meta.Title
+		}
+		return merged[a].TargetDir < merged[b].TargetDir
 	})
-	return links, nil
+	return merged, nil
 }
 
 // Link creates the destination folder structure, hardlinks every video
