@@ -7,7 +7,7 @@ on:
 permissions:
   contents: write
   pages: write
-
+  id-token: write
 
 env:
   TAG: ${{ github.ref_name }}
@@ -16,6 +16,9 @@ jobs:
   release:
     name: Release & APT repository
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,12 +45,7 @@ jobs:
       - name: Install APT utilities
         run: sudo apt-get update && sudo apt-get install -y apt-utils
 
-      # Builds a classic APT repository (dists/stable + pool) and publishes
-      # it to the gh-pages branch, which GitHub Pages serves as a plain
-      # static site. Every release merges the new .deb files into the
-      # existing pool, regenerates the metadata and force-pushes, so a
-      # plain "apt update" on user machines picks up new versions.
-      - name: Publish APT repository to gh-pages
+      - name: Build APT repository
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
@@ -55,34 +53,16 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Make sure Pages is enabled for the repository (fails silently
-          # when it already is).
-          gh api "repos/${GITHUB_REPOSITORY}/pages" -X POST \
-            -f "source[branch]=gh-pages" -f "source[path]=/" \
-            -F build_type=legacy || true
-
-          mkdir apt-repo
+          mkdir -p apt-repo/pool/main/l/linkrr
           cd apt-repo
 
-          REPO_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-
-          if git clone --depth 1 --branch gh-pages "$REPO_URL" . 2>/dev/null; then
-            echo "updating existing gh-pages repository"
-          else
-            echo "creating fresh gh-pages repository"
-            git init -b gh-pages
-            git remote add origin "$REPO_URL"
-          fi
-          
-          git config user.name "linkrr-release-bot"
-          git config user.email "actions@github.com"
-
-          # 1. Pool: previous debs are already present from the clone;
-          #    this release's debs are added/overwritten on top.
-          mkdir -p pool/main/l/linkrr
+          # 1. Скачиваем все .deb из всех релизов GitHub, чтобы сохранить старые версии в pool
+          gh release list --repo "${GITHUB_REPOSITORY}" --limit 100 --json tagName -q '.[].tagName' | while read -r rel; do
+            gh release download "$rel" --repo "${GITHUB_REPOSITORY}" --pattern "*.deb" --dir pool/main/l/linkrr --clobber || true
+          done
           cp ../dist/*.deb pool/main/l/linkrr/
 
-          # 2. Metadata: one Packages index per architecture.
+          # 2. Генерируем индексы пакетов
           for arch in amd64 arm64; do
             dir="dists/stable/main/binary-${arch}"
             mkdir -p "$dir"
@@ -91,7 +71,7 @@ jobs:
             gzip -9 -c "$dir/Packages" > "$dir/Packages.gz"
           done
 
-          # 3. Release file listing checksums of everything above.
+          # 3. Генерируем Release
           apt-ftparchive \
             -o APT::FTPArchive::Release::Origin=linkrr \
             -o APT::FTPArchive::Release::Label=linkrr \
@@ -102,11 +82,7 @@ jobs:
             -o APT::FTPArchive::Release::Description="linkrr package repository" \
             release dists/stable > dists/stable/Release
 
-          # 4. Optional GPG signing (secrets APT_GPG_PRIVATE_KEY and
-          #    APT_GPG_PASSPHRASE). Without a key the repository stays
-          #    unsigned and consumers use the [trusted=yes] variant
-          #    (docs/apt-repository.md).
-          rm -f dists/stable/InRelease dists/stable/Release.gpg linkrr.asc
+          # 4. Подпись GPG (если заданы секреты)
           if [ -n "${APT_GPG_PRIVATE_KEY:-}" ]; then
             printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
             KEYID=$(gpg --list-secret-keys --with-colons | awk -F: '/^sec/{print $5; exit}')
@@ -119,13 +95,11 @@ jobs:
             gpg --armor --export "$KEYID" > linkrr.asc
           fi
 
-          # GitHub Pages must serve files as-is (no Jekyll processing).
-          touch .nojekyll
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: apt-repo
 
-          git add -A
-          git commit -m "apt: release ${TAG}" || echo "no metadata changes; refreshing branch anyway"
-          git push --force origin gh-pages
-
-          owner="${GITHUB_REPOSITORY%%/*}"
-          name="${GITHUB_REPOSITORY##*/}"
-          echo "APT repository: https://${owner}.github.io/${name}"
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
