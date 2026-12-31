@@ -28,3 +28,18 @@ Priority: optional
 Homepage: https://github.com/fragoler/linkrr
 Description: Fullscreen TUI manager that hardlinks qBittorrent downloads into Jellyfin-friendly library folders.
 
+Package: linkrr
+Version: 0.0.6
+Architecture: amd64
+Maintainer: linkrr maintainers
+Installed-Size: 4396
+Filename: pool/main/l/linkrr/linkrr_0.0.6_amd64.deb
+Size: 1747662
+MD5sum: 0a67fea98e8f60b3c6e4826c942c8a28
+SHA1: df9c33a5ec6a15f9d14219d62f6ff50ab53fa2f5
+SHA256: c3e9b2604224668388193f5b854e335430dc3d176a376d9dbbe920e177cc3531
+Section: utils
+Priority: optional
+Homepage: https://github.com/fragoler/linkrr
+Description: Fullscreen TUI manager that hardlinks qBittorrent downloads into Jellyfin-friendly library folders.
+
