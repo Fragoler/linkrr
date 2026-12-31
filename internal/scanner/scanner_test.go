@@ -98,3 +98,48 @@ func TestScanMissingSourceIsReported(t *testing.T) {
 		t.Error("expected error for missing source dir")
 	}
 }
+
+// Loose video files directly inside the category root are one release
+// each, named after the file — never after the category folder (which
+// used to produce a phantom series titled after the directory).
+func TestScanLooseFilesInCategoryRoot(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"movies/A.Dog's.Purpose.2017.1080p.BluRay.DD5.1.x264-Kyle.mkv": "v",
+		"movies/Rashomon.1950.CC.BDRemux. rutracker.mkv":               "v",
+		"movies/Show - 05.mkv":                                         "v",
+		"movies/notes.txt":                                             "x",
+	})
+	s := New(parser.New())
+	items, err := s.Scan(t.Context(), []domain.CategoryMapping{
+		{Category: "movies", Source: filepath.Join(root, "movies"), Target: "/m", Kind: domain.KindMovie},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("got %d items, want 3 (no phantom series): %+v", len(items), items)
+	}
+	byTitle := make(map[string]domain.ScannedItem, len(items))
+	for _, it := range items {
+		if it.Category != "movies" {
+			t.Errorf("category not propagated: %+v", it)
+		}
+		byTitle[it.Meta.Title] = it
+	}
+
+	movie := byTitle["A Dog's Purpose"]
+	if movie.Meta.Kind != domain.KindMovie || movie.Meta.Year != 2017 ||
+		movie.Meta.Quality != "1080p" || len(movie.Files) != 1 {
+		t.Errorf("movie wrong: %+v", movie)
+	}
+	rashomon := byTitle["Rashomon"]
+	if rashomon.Meta.Kind != domain.KindMovie || rashomon.Meta.Year != 1950 ||
+		rashomon.Meta.Source != "BluRay" {
+		t.Errorf("rashomon wrong: %+v", rashomon)
+	}
+	episode := byTitle["Show"]
+	if episode.Meta.Kind != domain.KindSeries || len(episode.Files) != 1 ||
+		episode.Files[0].Episode != 5 || episode.Files[0].Season != 1 {
+		t.Errorf("episode wrong: %+v", episode)
+	}
+}

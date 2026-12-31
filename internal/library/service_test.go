@@ -168,6 +168,87 @@ func TestPendingExcludesLinkedItems(t *testing.T) {
 	}
 }
 
+// Items whose files are already hardlinked under the mapped library are
+// recognized as done even without any LinkRecord (links made manually or
+// by older runs).
+func TestPendingRecognizesExistingHardlinksOnDisk(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "qbit")
+	target := filepath.Join(root, "jellyfin")
+	item := movieItem(filepath.Join(source, "Dune.2021"))
+	item.Category = "movies"
+	writeFile(t, item.Files[0].File, "video")
+
+	svc := NewService(
+		fakeScanner{items: []domain.ScannedItem{item}},
+		naming.NewJellyfin(),
+		&fakeMappings{items: []domain.CategoryMapping{
+			{Category: "movies", Source: source, Target: target, Kind: domain.KindMovie},
+		}},
+		&fakeLinks{},
+		NewLinker(),
+	)
+
+	// Manually create the destination hardlink, as the user's library has.
+	dst := filepath.Join(target, "Dune (2021)", "Dune (2021) [1080p].mkv")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(item.Files[0].File, dst); err != nil {
+		t.Fatal(err)
+	}
+
+	pending, err := svc.Pending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("pending with existing hardlink = %d, want 0: %+v", len(pending), pending)
+	}
+
+	// Break the link: the item becomes pending again.
+	if err := os.Remove(dst); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = svc.Pending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 {
+		t.Fatalf("pending after removing the link = %d, want 1", len(pending))
+	}
+}
+
+// An unrelated file at the destination must not hide the item.
+func TestPendingIgnoresNonLinkedLookalikes(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "qbit")
+	target := filepath.Join(root, "jellyfin")
+	item := movieItem(filepath.Join(source, "Dune.2021"))
+	item.Category = "movies"
+	writeFile(t, item.Files[0].File, "video")
+
+	dst := filepath.Join(target, "Dune (2021)", "Dune (2021) [1080p].mkv")
+	writeFile(t, dst, "different content")
+
+	svc := NewService(
+		fakeScanner{items: []domain.ScannedItem{item}},
+		naming.NewJellyfin(),
+		&fakeMappings{items: []domain.CategoryMapping{
+			{Category: "movies", Source: source, Target: target, Kind: domain.KindMovie},
+		}},
+		&fakeLinks{},
+		NewLinker(),
+	)
+	pending, err := svc.Pending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 {
+		t.Fatalf("pending = %d, want 1 (same name, different inode)", len(pending))
+	}
+}
+
 func TestLinkSeriesCreatesSeasonFolders(t *testing.T) {
 	root := t.TempDir()
 	source := filepath.Join(root, "qbit")

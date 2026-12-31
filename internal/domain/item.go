@@ -30,6 +30,9 @@ type ScannedItem struct {
 	// SourceDir is the release directory, or the category root when the
 	// video files sit directly inside it.
 	SourceDir string
+	// Category is the qBittorrent category label the item was found in;
+	// it ties the item back to its CategoryMapping.
+	Category string
 	// Files are the video files of this item, ordered by episode.
 	Files []EpisodeRef
 	Meta  Meta

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -71,8 +72,13 @@ func (s *Service) SaveMappings(mappings []domain.CategoryMapping) error {
 	return s.mappings.SaveMappings(mappings)
 }
 
-// Pending scans every category directory and returns the items that have
-// no link record yet. Scan errors are non-fatal and returned alongside.
+// Pending scans every category directory and returns the items that are
+// not linked yet. Scan errors are non-fatal and returned alongside.
+//
+// An item counts as linked when either a LinkRecord exists for it or
+// every one of its files already has a same-inode twin (hardlink)
+// somewhere under the mapped Jellyfin library — so links created
+// manually or by older runs are recognized without any records.
 func (s *Service) Pending() ([]domain.ScannedItem, error) {
 	mappings, err := s.mappings.LoadMappings()
 	if err != nil {
@@ -87,13 +93,48 @@ func (s *Service) Pending() ([]domain.ScannedItem, error) {
 	for _, l := range links {
 		linked[l.ItemKey] = true
 	}
+
+	// Disk-level recognition, keyed by the category each item came from.
+	targets := make(map[string]string, len(mappings))
+	for _, m := range mappings {
+		targets[m.Category] = m.Target
+	}
+	stats := map[string][]os.FileInfo{}
+
 	pending := make([]domain.ScannedItem, 0, len(items))
 	for _, item := range items {
-		if !linked[item.Key()] {
-			pending = append(pending, item)
+		if linked[item.Key()] {
+			continue
 		}
+		if tgt := targets[item.Category]; tgt != "" && s.onDiskLinked(item, tgt, stats) {
+			continue
+		}
+		pending = append(pending, item)
 	}
 	return pending, scanErr
+}
+
+// onDiskLinked reports whether every video file of the item is already
+// hardlinked somewhere under the target tree. Candidate stats are cached
+// per target root for the duration of one scan.
+func (s *Service) onDiskLinked(item domain.ScannedItem, target string, cache map[string][]os.FileInfo) bool {
+	if len(item.Files) == 0 {
+		return false
+	}
+	candidates, ok := cache[target]
+	if !ok {
+		candidates = collectTargetStats(target)
+		cache[target] = candidates
+	}
+	if len(candidates) == 0 {
+		return false
+	}
+	for _, f := range item.Files {
+		if !sameFileAnywhere(f.File, candidates) {
+			return false
+		}
+	}
+	return true
 }
 
 // Records returns all link records ordered by title.

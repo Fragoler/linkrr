@@ -24,7 +24,8 @@ var sourceTokens = map[string]string{
 	"bluray": "BluRay", "blu-ray": "BluRay", "bdrip": "BluRay",
 	"bdremux": "BluRay", "remux": "BluRay",
 	"web-dl": "WEB-DL", "webdl": "WEB-DL", "webrip": "WEBRip",
-	"hdtv": "HDTV", "dvdrip": "DVD", "dvdr": "DVD", "dvd": "DVD",
+	"hdtv": "HDTV", "hdrip": "HDRip", "satrip": "SATRip",
+	"dvdrip": "DVD", "dvdr": "DVD", "dvd": "DVD",
 }
 
 var codecTokens = map[string]string{
@@ -38,6 +39,14 @@ var editionTokens = map[string]string{
 	"unrated": "Unrated", "directorscut": "Director's Cut",
 	"imax": "IMAX", "theatrical": "Theatrical", "proper": "Proper",
 	"repack": "Repack",
+}
+
+// audioTokens are recognized but never written into names; they guard
+// the release-group heuristics against audio tags like "DTS-HD".
+var audioTokens = map[string]string{
+	"ac3": "AC3", "eac3": "EAC3", "ddp": "DDP", "dd": "DD",
+	"dts": "DTS", "dts-hd": "DTS-HD", "truehd": "TrueHD",
+	"atmos": "Atmos", "flac": "FLAC", "aac": "AAC", "opus": "Opus",
 }
 
 // audioChannelRe matches multi-channel audio annotations like "DDP5.1" or
@@ -59,6 +68,7 @@ var (
 	sourceTokenRe  = tokensRe(sourceTokens)
 	codecTokenRe   = tokensRe(codecTokens)
 	editionTokenRe = tokensRe(editionTokens)
+	audioTokenRe   = tokensRe(audioTokens)
 
 	yearRe   = regexp.MustCompile(`(?:19|20)\d{2}`)
 	sxeRe    = regexp.MustCompile(`(?i)\bs(\d{1,2})[\s._-]*e(\d{1,3})(?:e(\d{1,3}))?\b`)
@@ -79,19 +89,30 @@ var (
 	// like "Argo.2012.720p.DD5.1" stay movies.
 	tightEpRe = regexp.MustCompile(`(?i)(?:\s-\s|\[)0*(\d{1,3})(?:v\d{1,2})?(?:$|[\s._\-\]])`)
 
+	// resolutionRe matches explicit quality tiers of any bit depth
+	// ("1080p", "448p", "1080i").
+	resolutionRe   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(\d{3,4}[pi])(?:[^a-z0-9]|$)`)
+	extraQualityRe = tokensRe(map[string]string{"4k": "2160p", "uhd": "2160p"})
+	// dimensionsRe matches WxH video geometry ("1922x1080") so releases
+	// without a tier tag still get a quality.
+	dimensionsRe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(\d{3,4})x(\d{3,4})(?:[^a-z0-9]|$)`)
+
 	bracketGroupRe  = regexp.MustCompile(`^\[([^\[\]]+)\]\s*`)
 	trailingGroupRe = regexp.MustCompile(`-([A-Za-z0-9@._]{2,24})$`)
 	// groupEpisodeRe rejects trailing dash groups that are really episode
 	// tails ("Show.S01E01-E02").
 	groupEpisodeRe = regexp.MustCompile(`(?i)^e\d`)
+	// yearTailXRe rejects year candidates immediately followed by
+	// "x<digits>" — that is video geometry ("1922x1080"), not a year.
+	yearTailXRe = regexp.MustCompile(`(?i)^x\d`)
 )
 
 // isToken reports whether s is one of the known quality/source/codec/
-// edition tokens; used to reject bracket contents like "[1080p]" as a
-// release group.
+// edition/audio tokens; used to reject bracket contents like "[1080p]"
+// or dashes that belong to tags like "DTS-HD" as release groups.
 func isToken(s string) bool {
 	l := strings.ToLower(s)
-	for _, table := range []map[string]string{qualityTokens, sourceTokens, codecTokens, editionTokens} {
+	for _, table := range []map[string]string{qualityTokens, sourceTokens, codecTokens, editionTokens, audioTokens} {
 		if _, ok := table[l]; ok {
 			return true
 		}
@@ -163,11 +184,17 @@ func (releaseParser) Parse(name string) domain.Meta {
 	working = audioChannelRe.ReplaceAllString(working, " ")
 
 	// Year first: it feeds the title cut and picks the episode heuristic.
+	// Candidates immediately followed by "x<digits>" are skipped as video
+	// geometry ("1922x1080").
 	yearStart, yearEnd := -1, -1
-	if m := yearRe.FindStringSubmatchIndex(working); m != nil {
+	for _, m := range yearRe.FindAllStringSubmatchIndex(working, -1) {
+		if yearTailXRe.MatchString(working[m[1]:]) {
+			continue
+		}
 		meta.Year = atoi(working[m[0]:m[1]])
 		yearStart, yearEnd = m[0], m[1]
 		cuts = append(cuts, m[0])
+		break
 	}
 
 	// Season/episode markers decide the kind. markerEnd remembers where
@@ -204,7 +231,7 @@ func (releaseParser) Parse(name string) domain.Meta {
 	}
 
 	// Quality/source/codec/edition tokens.
-	q, qStart := findToken(qualityTokenRe, qualityTokens, working)
+	q, qStart := matchQuality(working)
 	if qStart >= 0 {
 		meta.Quality, cuts = q, append(cuts, qStart)
 	}
@@ -253,13 +280,17 @@ func (releaseParser) Parse(name string) domain.Meta {
 // tokensInString reports whether any known release token appears in s.
 func tokensInString(s string) bool {
 	return qualityTokenRe.MatchString(s) || sourceTokenRe.MatchString(s) ||
-		codecTokenRe.MatchString(s) || editionTokenRe.MatchString(s)
+		codecTokenRe.MatchString(s) || editionTokenRe.MatchString(s) ||
+		audioTokenRe.MatchString(s)
 }
 
-// lastTokenRun returns the trailing alphanumeric run of s, lower-cased;
-// used to recognize dashes that belong to tokens like "WEB-DL".
+// lastTokenRun returns the trailing dotted token segment of s,
+// lower-cased; used to recognize dashes that belong to tags like
+// "WEB-DL" or "DTS-HD" rather than a release group.
 func lastTokenRun(s string) string {
-	trimmed := strings.TrimRight(s, " ._")
+	// The group separator dash itself ends s when called from the
+	// trailing-group guard; drop it along with spacing.
+	trimmed := strings.TrimRight(s, " ._-")
 	i := len(trimmed)
 	for i > 0 {
 		r := trimmed[i-1]
@@ -268,7 +299,29 @@ func lastTokenRun(s string) string {
 		}
 		i--
 	}
-	return strings.ToLower(trimmed[i:])
+	run := trimmed[i:]
+	if j := strings.LastIndexByte(run, '.'); j >= 0 {
+		run = run[j+1:]
+	}
+	return strings.ToLower(run)
+}
+
+// matchQuality finds the video quality tier together with the boundary
+// index for the title cut (-1 when absent).
+func matchQuality(s string) (string, int) {
+	if m := resolutionRe.FindStringSubmatchIndex(s); m != nil {
+		return strings.ToLower(s[m[2]:m[3]]), m[0]
+	}
+	if m := extraQualityRe.FindStringSubmatchIndex(s); m != nil {
+		return "2160p", m[0]
+	}
+	if m := dimensionsRe.FindStringSubmatchIndex(s); m != nil {
+		switch h := atoi(s[m[4]:m[5]]); h {
+		case 480, 576, 720, 1080, 1440, 2160:
+			return strconv.Itoa(h) + "p", m[0]
+		}
+	}
+	return "", -1
 }
 
 // ParseFile implements Parser.
@@ -311,6 +364,14 @@ func (p releaseParser) ParseFile(name string, fallbackSeason, fallbackEpisode in
 func cleanTitle(s string) string {
 	s = strings.NewReplacer(".", " ", "_", " ").Replace(s)
 	s = strings.Join(strings.Fields(s), " ")
+	// Drop dangling bracket/paren segments left behind when a cut landed
+	// inside one: "Godfather [", "Seven Samurai (The Criterion
+	// Collection".
+	for _, pair := range [...][2]byte{{'[', ']'}, {'(', ')'}} {
+		if i := strings.LastIndexByte(s, pair[0]); i >= 0 && !strings.ContainsRune(s[i:], rune(pair[1])) {
+			s = s[:i]
+		}
+	}
 	// Dangling separators remain when the title is cut right before the
 	// year: "Interstellar (" -> "Interstellar".
 	s = strings.Trim(s, " -.(")
@@ -318,23 +379,38 @@ func cleanTitle(s string) string {
 		return ""
 	}
 	// SHOUTING or fully lower-case releases become readable titles;
-	// mixed case (real casing from the uploader) is preserved.
+	// mixed case (real casing from the uploader) is preserved. Non-ASCII
+	// titles (Cyrillic etc.) keep their original casing: lower-case
+	// there is a legitimate name, not scene style.
 	if s == strings.ToUpper(s) || s == strings.ToLower(s) {
-		words := strings.Fields(s)
-		for i, w := range words {
-			words[i] = capitalizeWord(w)
+		if isASCII(s) {
+			words := strings.Fields(s)
+			for i, w := range words {
+				words[i] = capitalizeWord(w)
+			}
+			s = strings.Join(words, " ")
 		}
-		s = strings.Join(words, " ")
 	}
 	return s
 }
 
+// isASCII reports whether s contains only ASCII runes.
+func isASCII(s string) bool {
+	for _, r := range s {
+		if r > 127 {
+			return false
+		}
+	}
+	return true
+}
+
+// capitalizeWord title-cases a single word, rune-safe for any script.
 func capitalizeWord(w string) string {
-	if w == "" {
+	runes := []rune(strings.ToLower(w))
+	if len(runes) == 0 {
 		return w
 	}
-	lower := strings.ToLower(w)
-	return strings.ToUpper(lower[:1]) + lower[1:]
+	return strings.ToUpper(string(runes[0])) + string(runes[1:])
 }
 
 // stripExtension removes a short file extension but leaves names like

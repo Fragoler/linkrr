@@ -51,8 +51,11 @@ which is the only place where concrete implementations are chosen.
    (`CategoryMapping.Source`), groups video files per release folder,
    and enriches them with `parser.Parse` / `parser.ParseFile` results
    (episode coordinates per file, metadata per release).
-2. **Filter** — `library.Service.Pending` subtracts the item keys that
-   already have a `LinkRecord`, so the Add screen shows only new content.
+2. **Filter** — `library.Service.Pending` hides items that are already
+   linked, either by a stored `LinkRecord` or — without any record — by
+   same-inode detection: every file of the item must have a hardlink
+   twin somewhere under the mapped library tree, so links created
+   manually or by older runs are recognized automatically.
 3. **Edit** — the Add screen pre-fills a form from the parsed `Meta`;
    every keystroke re-renders the destination preview through `naming`.
 4. **Link** — `Service.Link` creates `Title (Year)/Season 01/` folders,

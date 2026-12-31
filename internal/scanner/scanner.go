@@ -55,22 +55,21 @@ func (s *fsScanner) Scan(ctx context.Context, mappings []domain.CategoryMapping)
 			continue
 		}
 		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return items, err
+			}
 			path := filepath.Join(m.Source, entry.Name())
 			if entry.IsDir() {
-				items = append(items, s.scanDir(path))
+				items = append(items, s.scanDir(path, m))
 				continue
 			}
 			if !isVideoName(entry.Name()) {
 				continue
 			}
-			// A loose file directly inside the category root is its own
-			// release, named after the file.
-			item := s.scanDir(m.Source)
-			if len(item.Files) == 0 {
-				continue
-			}
-			item.Files = filterFiles(item.Files, path)
-			items = append(items, item)
+			// A loose video file directly inside the category root is
+			// its own release, named after the file itself — never
+			// after the category folder.
+			items = append(items, s.scanLooseFile(path, m))
 		}
 	}
 	sort.Slice(items, func(a, b int) bool {
@@ -82,11 +81,32 @@ func (s *fsScanner) Scan(ctx context.Context, mappings []domain.CategoryMapping)
 	return items, errors.Join(errs...)
 }
 
+// scanLooseFile builds a single-file item for a video lying directly in
+// the category root. Metadata comes from the file name; the category
+// folder name is never treated as a title.
+func (s *fsScanner) scanLooseFile(path string, m domain.CategoryMapping) domain.ScannedItem {
+	name := filepath.Base(path)
+	meta := s.parser.Parse(stripExt(name))
+	item := domain.ScannedItem{
+		SourceDir: m.Source,
+		Category:  m.Category,
+		Meta:      meta,
+	}
+	if meta.Kind == domain.KindSeries {
+		ref := s.parser.ParseFile(name, max(meta.Season, 1), 1)
+		ref.File = path
+		item.Files = []domain.EpisodeRef{ref}
+	} else {
+		item.Files = []domain.EpisodeRef{{File: path}}
+	}
+	return item
+}
+
 // scanDir collects every video file below dir and classifies the group.
-func (s *fsScanner) scanDir(dir string) domain.ScannedItem {
+func (s *fsScanner) scanDir(dir string, m domain.CategoryMapping) domain.ScannedItem {
 	files := s.videoFiles(dir)
 	meta := s.parser.Parse(filepath.Base(dir))
-	item := domain.ScannedItem{SourceDir: dir, Meta: meta}
+	item := domain.ScannedItem{SourceDir: dir, Category: m.Category, Meta: meta}
 
 	// More than one video file strongly suggests episodic content.
 	if meta.Kind != domain.KindSeries && len(files) > 1 {
@@ -164,17 +184,6 @@ func (s *fsScanner) videoFiles(dir string) []string {
 // isVideoName reports whether name has a known video extension.
 func isVideoName(name string) bool {
 	return videoExtensions[strings.ToLower(filepath.Ext(name))]
-}
-
-// filterFiles keeps only the file equal to the given path; used for loose
-// files at a category root.
-func filterFiles(refs []domain.EpisodeRef, path string) []domain.EpisodeRef {
-	for _, r := range refs {
-		if r.File == path {
-			return []domain.EpisodeRef{r}
-		}
-	}
-	return nil
 }
 
 // stripExt removes the file extension from a name.
