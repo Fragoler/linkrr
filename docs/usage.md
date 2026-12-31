@@ -23,19 +23,25 @@ links and linkrr reports an error.
 
 ### 1 · Add new
 
-Lists downloads found in the category directories that have no link
-record yet.
+Master–detail layout. The left card lists downloads found in the
+category directories that have no link record yet; the right card —
+stretched to the right edge — shows the full metadata of the selected
+item: editable fields (title, year, quality, codec, edition, season,
+kind, target library), source info (release dir, release group, file and
+episode counts) and a live destination preview.
 
-| Key     | Action                                          |
-| ------- | ----------------------------------------------- |
-| `enter` | open the link form for the selected item        |
-| `r`     | rescan all category directories                 |
-| `/`     | filter the list                                 |
+| Key     | Action                                              |
+| ------- | --------------------------------------------------- |
+| `enter` | move focus into the right card and edit metadata    |
+| `tab`   | next field (inside the right card)                  |
+| `←`/`→` | change a choice field (kind, library)               |
+| `ctrl+s`| link the item (inside the right card)               |
+| `esc`   | back to the list (inside the right card)            |
+| `r`     | rescan all category directories                     |
+| `/`     | filter the list                                     |
 
-The form shows parsed metadata (title, year, quality, codec, edition,
-season, kind) and the target library. Left/right cycles choices; every
-edit re-renders the destination path preview. `ctrl+s` links, `esc`
-cancels.
+Every keystroke re-renders the destination preview in the same card.
+The card border highlights when it owns the keyboard; no modal windows.
 
 Example: downloading `[SubsPlease] Jujutsu Kaisen - 08 (1080p) [HEVC]`
 in the `anime` category produces, after editing season to `1`:
@@ -48,13 +54,17 @@ as a hardlink of the original file.
 
 ### 2 · Existing
 
-Lists all `LinkRecord`s.
+Same master–detail layout: linked records on the left, full metadata and
+link info (target/source dirs, creation time, hardlink count) plus the
+renamed-destination preview on the right.
 
-| Key     | Action                                                    |
-| ------- | --------------------------------------------------------- |
-| `enter` | edit metadata — the links are renamed in place on `ctrl+s` |
-| `d`     | remove all hardlinks of the record (then `y` confirms)     |
-| `r`     | reload records                                             |
+| Key      | Action                                              |
+| -------- | --------------------------------------------------- |
+| `enter`  | move focus into the right card and edit metadata    |
+| `ctrl+s` | apply the rename — links are renamed in place       |
+| `esc`    | back to the list                                    |
+| `d`      | remove all hardlinks of the record (then `y` confirms) |
+| `r`      | reload records                                      |
 
 Renaming keeps the sources untouched: linkrr renames the hardlinks,
 recreates the season folders as needed and prunes the emptied ones.

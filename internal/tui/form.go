@@ -155,6 +155,9 @@ func (m *metaForm) Update(msg tea.Msg) tea.Cmd { return m.form.Update(msg) }
 
 func (m *metaForm) View() string { return m.form.View() }
 
+// Focus moves the cursor to the first field, for entering edit mode.
+func (m *metaForm) Focus() tea.Cmd { return m.form.focus(0) }
+
 // Meta parses the field values into a domain.Meta.
 func (m *metaForm) Meta() domain.Meta {
 	get := func(label string) string {

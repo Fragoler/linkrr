@@ -21,6 +21,9 @@ var (
 			BorderForeground(colorBorder).
 			Padding(0, 1)
 
+	// focusedPanelStyle marks the pane that currently owns the keyboard.
+	focusedPanelStyle = panelStyle.BorderForeground(colorAccent)
+
 	titleStyle = lipgloss.NewStyle().
 			Bold(true).
 			Foreground(colorBright).

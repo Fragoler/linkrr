@@ -78,10 +78,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.width, a.height = m.Width, m.Height
-		w, h := a.width-2, a.height-2 // doc margin + tab bar + footer
-		a.add.SetSize(w, h-2)
-		a.edit.SetSize(w, h-2)
-		a.mapping.SetSize(w, h-2)
+		// Screens get the full terminal minus the horizontal document
+		// margin and the tab bar / footer rows, edge to edge.
+		w, h := a.width-2, a.height-2
+		a.add.SetSize(w, h)
+		a.edit.SetSize(w, h)
+		a.mapping.SetSize(w, h)
 		return a, nil
 
 	case tea.KeyMsg:
@@ -165,7 +167,11 @@ func (a *App) View() string {
 		a.activeScreen().View(),
 		a.footerView(),
 	)
-	return docStyle.Render(lipgloss.NewStyle().MaxHeight(a.height).Render(content))
+	// Pin the content (and therefore the footer) to the very bottom of
+	// the terminal, filling every row.
+	return docStyle.Render(
+		lipgloss.NewStyle().Height(a.height).MaxHeight(a.height).Render(content),
+	)
 }
 
 func (a *App) tabsView() string {

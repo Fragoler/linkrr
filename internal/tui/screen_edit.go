@@ -31,17 +31,22 @@ func (r recordItem) Description() string {
 
 func (r recordItem) FilterValue() string { return r.rec.Meta.Title + " " + r.rec.TargetDir }
 
-// EditScreen lists existing links and lets the user retitle or undo them.
+// EditScreen is a master–detail screen: linked content on the left, the
+// full metadata editor in a big card on the right. Enter moves focus
+// into the card; hardlinks are renamed in place on ctrl+s.
 type EditScreen struct {
 	ctx        *uiContext
 	list       list.Model
 	records    []domain.LinkRecord
-	form       *metaForm
-	editIx     int
-	inForm     bool
+	detail     *metaForm // editor bound to the record at index shown
+	shown      int       // index currently rendered in the detail card
+	editing    bool      // the detail card owns the keyboard
 	confirming bool
 	width      int
 	height     int
+	leftW      int
+	rightW     int
+	paneH      int
 }
 
 func newEditScreen(ctx *uiContext) *EditScreen {
@@ -51,7 +56,7 @@ func newEditScreen(ctx *uiContext) *EditScreen {
 	l.SetFilteringEnabled(true)
 	l.SetShowHelp(false)
 	l.Styles.NoItems = dimStyle
-	return &EditScreen{ctx: ctx, list: l, editIx: -1}
+	return &EditScreen{ctx: ctx, list: l, shown: -1}
 }
 
 func (s *EditScreen) id() ScreenID { return ScreenEdit }
@@ -67,10 +72,24 @@ func (s *EditScreen) loadRecords() tea.Cmd {
 
 func (s *EditScreen) SetSize(w, h int) {
 	s.width, s.height = w, h
-	s.list.SetSize(max(w-4, 20), max(h-6, 6))
+	s.leftW, s.rightW = paneLayout(w)
+	s.paneH = max(h-4, 4)
+	s.list.SetSize(max(s.leftW-2, 10), max(s.paneH-2, 4))
 }
 
-func (s *EditScreen) Capturing() bool { return s.inForm || s.confirming }
+func (s *EditScreen) Capturing() bool { return s.editing || s.confirming }
+
+// syncDetail rebuilds the right card for the currently selected record.
+func (s *EditScreen) syncDetail() {
+	if ix := s.list.Index(); ix >= 0 && ix < len(s.records) {
+		if ix != s.shown || s.detail == nil {
+			s.detail = newMetaForm(s.records[ix].Meta, nil, false)
+			s.shown = ix
+		}
+		return
+	}
+	s.detail, s.shown = nil, -1
+}
 
 func (s *EditScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -79,17 +98,18 @@ func (s *EditScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 		return s, nil
 
 	case recordsLoadedMsg:
+		s.editing = false
 		if msg.err != nil {
 			return s, s.ctx.flash("load failed: "+msg.err.Error(), true)
 		}
 		s.records = msg.records
 		s.refreshList()
+		s.shown = -1 // the collection changed; always rebuild the card
+		s.syncDetail()
 		return s, nil
 
 	case updateDoneMsg:
-		s.inForm = false
-		s.form = nil
-		s.editIx = -1
+		s.editing = false
 		if msg.err != nil {
 			return s, tea.Batch(s.ctx.flash("rename failed: "+msg.err.Error(), true), s.loadRecords())
 		}
@@ -112,23 +132,28 @@ func (s *EditScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 				return s, nil
 			}
 		}
-		if s.inForm && s.form != nil {
-			if msg.String() == "esc" {
-				s.inForm = false
-				s.form = nil
-				s.editIx = -1
+		// Right card focused: edit fields in place.
+		if s.editing && s.detail != nil {
+			switch msg.String() {
+			case "esc":
+				s.editing = false
 				return s, nil
-			}
-			if msg.String() == "ctrl+s" {
+			case "ctrl+s":
 				return s, s.submit()
+			default:
+				return s, s.detail.Update(msg)
 			}
-			return s, s.form.Update(msg)
 		}
 		switch msg.String() {
 		case "r":
 			return s, s.loadRecords()
 		case "e", "enter":
-			return s.openForm()
+			s.syncDetail()
+			if s.detail == nil {
+				return s, nil
+			}
+			s.editing = true
+			return s, s.detail.Focus()
 		case "d":
 			if s.list.Index() < len(s.records) {
 				s.confirming = true
@@ -139,6 +164,10 @@ func (s *EditScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 
 	var cmd tea.Cmd
 	s.list, cmd = s.list.Update(msg)
+	// Master–detail: navigation updates the right card live.
+	if !s.editing && !s.confirming && s.list.Index() != s.shown {
+		s.syncDetail()
+	}
 	return s, cmd
 }
 
@@ -150,22 +179,12 @@ func (s *EditScreen) refreshList() {
 	_ = s.list.SetItems(items)
 }
 
-func (s *EditScreen) openForm() (screen, tea.Cmd) {
-	if s.list.Index() >= len(s.records) {
-		return s, nil
-	}
-	s.editIx = s.list.Index()
-	s.form = newMetaForm(s.records[s.editIx].Meta, nil, false)
-	s.inForm = true
-	return s, nil
-}
-
 func (s *EditScreen) submit() tea.Cmd {
-	if s.editIx < 0 || s.editIx >= len(s.records) {
+	if s.detail == nil || s.shown < 0 || s.shown >= len(s.records) {
 		return nil
 	}
-	rec := s.records[s.editIx]
-	meta := s.form.Meta()
+	rec := s.records[s.shown]
+	meta := s.detail.Meta()
 	if meta.Title == "" {
 		return s.ctx.flash("title must not be empty", true)
 	}
@@ -186,56 +205,77 @@ func (s *EditScreen) delete() tea.Cmd {
 }
 
 func (s *EditScreen) View() string {
-	if s.inForm && s.form != nil {
-		return s.formView()
-	}
 	if s.confirming {
 		return s.confirmView()
 	}
 	head := titleStyle.Render("Existing links") + "  " +
 		dimStyle.Render(fmt.Sprintf("%d records", len(s.records)))
-	body := panelStyle.Render(s.list.View())
-	help := helpStyle.Render("enter/e: rename · d: delete links · r: refresh · /: filter")
+
+	left := panelStyle.Width(s.leftW).Height(s.paneH).Render(s.list.View())
+	right := s.detailView()
+	body := lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
+
+	help := helpStyle.Render("enter: edit in the right card · d: delete links · r: refresh · /: filter")
+	if s.editing {
+		help = helpStyle.Render("tab/↑↓: field · ←→: change choice · ctrl+s: apply rename · esc: back to list")
+	}
 	return lipgloss.JoinVertical(lipgloss.Left, head, body, help)
 }
 
-func (s *EditScreen) formView() string {
-	rec := s.records[min(s.editIx, len(s.records)-1)]
-	head := titleStyle.Render("Rename: " + rec.Meta.Title)
-	fields := panelStyle.Render(s.form.View())
-	preview := panelStyle.Render(s.previewView(rec))
-	var content string
-	if s.width >= 110 {
-		content = lipgloss.JoinHorizontal(lipgloss.Top, fields, preview)
-	} else {
-		content = lipgloss.JoinVertical(lipgloss.Left, fields, preview)
+// detailView renders the big right-hand metadata card for the selected
+// record.
+func (s *EditScreen) detailView() string {
+	if s.detail == nil || s.shown < 0 || s.shown >= len(s.records) {
+		return panelStyle.Width(s.rightW).Height(s.paneH).
+			Render(dimStyle.Render("\nSelect a record on the left\nand press Enter to edit its metadata."))
 	}
-	help := helpStyle.Render("tab/↑↓: field · ctrl+s: apply rename · esc: cancel")
-	return lipgloss.JoinVertical(lipgloss.Left, head, content, help)
-}
+	rec := s.records[s.shown]
 
-// previewView shows where the record would live after the rename.
-func (s *EditScreen) previewView(rec domain.LinkRecord) string {
 	var b strings.Builder
+	b.WriteString(previewHeaderStyle.Render("Metadata"))
+	b.WriteString("\n\n")
+	b.WriteString(s.detail.View())
+
+	b.WriteString("\n\n")
+	b.WriteString(previewHeaderStyle.Render("Links"))
+	b.WriteString("\n")
+	writeInfo(&b, "kind", rec.Kind.Label())
+	writeInfo(&b, "target", rec.TargetDir)
+	writeInfo(&b, "source", rec.SourceDir)
+	writeInfo(&b, "created", rec.CreatedAt.Format("2006-01-02 15:04"))
+	writeInfo(&b, "links", fmt.Sprintf("%d hardlink(s)", len(rec.Files)))
+
+	b.WriteString("\n")
 	b.WriteString(previewHeaderStyle.Render("Renamed destination"))
 	b.WriteString("\n")
-	meta := s.form.Meta()
+	s.writeRenamePreview(&b, rec)
+
+	style := panelStyle
+	if s.editing {
+		style = focusedPanelStyle
+	}
+	return style.Width(s.rightW).Height(s.paneH).Render(b.String())
+}
+
+// writeRenamePreview shows where the record would live after the rename.
+func (s *EditScreen) writeRenamePreview(b *strings.Builder, rec domain.LinkRecord) {
+	meta := s.detail.Meta()
 	namer := s.ctx.namer
 	parent := filepath.Dir(rec.TargetDir)
 	switch rec.Kind {
 	case domain.KindMovie:
-		writePreview(&b, "folder", filepath.Join(parent, namer.MovieFolder(meta)))
-		writePreview(&b, "file", filepath.Join(parent, namer.MovieFolder(meta),
-			namer.MovieFile(meta, 0, 1, ".mkv")))
+		folder := filepath.Join(parent, namer.MovieFolder(meta))
+		writePreview(b, "folder", folder)
+		writePreview(b, "file", filepath.Join(folder,
+			namer.MovieFile(meta, 0, len(rec.Files), ".mkv")))
 	case domain.KindSeries:
 		folder := filepath.Join(parent, namer.SeriesFolder(meta))
-		ep := domain.EpisodeRef{Season: max(meta.Season, 1), Episode: 1}
-		writePreview(&b, "folder", folder)
-		writePreview(&b, "file", filepath.Join(folder, namer.SeasonFolder(ep.Season),
+		season := max(meta.Season, 1)
+		ep := domain.EpisodeRef{Season: season, Episode: 1}
+		writePreview(b, "folder", folder)
+		writePreview(b, "file", filepath.Join(folder, namer.SeasonFolder(season),
 			namer.SeriesFile(meta, ep, ".mkv")))
 	}
-	b.WriteString(dimStyle.Render("hardlinks are renamed in place; sources stay untouched"))
-	return b.String()
 }
 
 func (s *EditScreen) confirmView() string {
