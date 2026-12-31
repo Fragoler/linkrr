@@ -37,6 +37,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Install APT utilities
+        run: sudo apt-get update && sudo apt-get install -y apt-utils
+
       # Builds a classic APT repository (dists/stable + pool) and publishes
       # it to the gh-pages branch, which GitHub Pages serves as a plain
       # static site. Every release merges the new .deb files into the
