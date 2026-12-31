@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+
 
 env:
   TAG: ${{ github.ref_name }}
@@ -57,7 +59,7 @@ jobs:
           # when it already is).
           gh api "repos/${GITHUB_REPOSITORY}/pages" -X POST \
             -f "source[branch]=gh-pages" -f "source[path]=/" \
-            -F build_type=legacy >/dev/null 2>&1 || true
+            -F build_type=legacy || true
 
           mkdir apt-repo
           cd apt-repo

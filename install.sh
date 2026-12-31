@@ -124,25 +124,26 @@ uninstall() {
 install_binary() {
 	have curl || fail "curl is required"
 
-	if [ -n "$TAG" ]; then
-		version="$TAG"
-	else
-		version="$(latest_tag)"
-		[ -n "$version" ] || fail "could not resolve the latest release"
-	fi
-	arch=$(detect_arch)
+  if [ -n "$TAG" ]; then
+    version="$TAG"
+  else
+    version="$(latest_tag)" || fail "could not resolve the latest release"
+  fi
+  ver="${version#v}"
+  arch=$(detect_arch)
+  
+  # Debian/Ubuntu: install the deb from the release.
+  if have dpkg; then
+    tmp=$(mktemp -d)
+    if download_to "$version" "linkrr_${ver}_${arch}.deb" "${tmp}/linkrr.deb" 2>/dev/null; then
+      sudo_run "dpkg -i ${tmp}/linkrr.deb || apt-get install -f -y"
+      rm -rf "$tmp"
+      log "Installed linkrr deb ${version}. Verify with: linkrr -version"
+      return
+    fi
+    rm -rf "$tmp"
+  fi
 
-	# Debian/Ubuntu: install the deb from the release.
-	if have dpkg; then
-		tmp=$(mktemp -d)
-		if download_to "$version" "linkrr_${version}_${arch}.deb" "${tmp}/linkrr.deb" 2>/dev/null; then
-			sudo_run "dpkg -i ${tmp}/linkrr.deb || apt-get install -f -y"
-			rm -rf "$tmp"
-			log "Installed linkrr deb ${version}. Verify with: linkrr -version"
-			return
-		fi
-		rm -rf "$tmp"
-	fi
 
 	# Generic tarball fallback (any Linux distro, macOS).
 	case "$(uname -s)" in
